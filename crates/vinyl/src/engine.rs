@@ -3,12 +3,11 @@ use std::{
     fs::File,
     io::Cursor,
     sync::{Arc, mpsc},
-    thread::Thread,
 };
 
 use vinyl_media::{MediaElement, MediaEvent};
 use vinyl_mse::{AppendError, ReadyState};
-use vinyl_util::uri;
+use vinyl_util::{Bell, uri};
 
 use crate::{
     bandwidth::Bandwidth,
@@ -40,8 +39,8 @@ pub(crate) struct Engine {
 struct Fetching {
     fetcher: Fetcher,
     done: mpsc::Sender<(u64, What, Fetched)>,
-    /// Handles what is done.
-    driver: Thread,
+    /// Has what is done looked at.
+    bell: Bell,
 }
 
 /// The track that plays.
@@ -62,11 +61,11 @@ enum Media {
 
 impl Fetching {
     fn start(&self, track: u64, urgent: bool, what: What, request: Request) -> Pending {
-        let (done, driver) = (self.done.clone(), self.driver.clone());
+        let (done, bell) = (self.done.clone(), self.bell.clone());
         self.fetcher.start(request, urgent, move |fetched| {
             // The player may be gone by now.
             let _ = done.send((track, what, fetched));
-            driver.unpark();
+            bell.ring();
         })
     }
 }
@@ -76,7 +75,7 @@ impl Engine {
         options: Options,
         element: Arc<MediaElement>,
         fetcher: Fetcher,
-        driver: Thread,
+        bell: Bell,
         media: mpsc::Receiver<MediaEvent>,
         events: mpsc::Sender<PlayerEvent>,
     ) -> Self {
@@ -87,7 +86,7 @@ impl Engine {
             volume: 1.0,
             queue: VecDeque::new(),
             current: None,
-            fetching: Fetching { fetcher, done, driver },
+            fetching: Fetching { fetcher, done, bell },
             fetched,
             media,
             events,

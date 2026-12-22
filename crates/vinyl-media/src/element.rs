@@ -5,14 +5,14 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering::Relaxed},
     },
-    thread::{self, Thread},
+    thread,
     time::{Duration, Instant},
 };
 
 use rtrb::{Producer, RingBuffer};
 use symphonia::core::io;
 use vinyl_mse::{Cursor, Decoder, MediaSource, Next, Pcm};
-use vinyl_util::{Ranges, Ticks};
+use vinyl_util::{Bell, Ranges, Ticks};
 
 use crate::{
     device::{Device, Frame},
@@ -70,7 +70,8 @@ impl std::error::Error for MediaError {}
 /// Its methods return at once; a thread of its own reads and decodes.
 pub struct MediaElement {
     shared: Arc<Shared>,
-    worker: Thread,
+    /// Tells its thread that something changed.
+    bell: Bell,
     /// Stays open for as long as something may play on it.
     _device: Device,
 }
@@ -181,18 +182,18 @@ impl MediaElement {
         device.add(Voice::new(controls.clone()));
         let shared = Arc::new(Shared { state: Mutex::default(), controls });
         let working = shared.clone();
-        let worker = thread::Builder::new()
+        let bell = Bell::default();
+        let own = bell.clone();
+        thread::Builder::new()
             .name("media element".into())
-            .spawn(move || Worker::new(working, Box::new(on_event)).run())
-            .expect("a thread can be started")
-            .thread()
-            .clone();
-        Self { shared, worker, _device: device.clone() }
+            .spawn(move || Worker::new(working, own, Box::new(on_event)).run())
+            .expect("a thread can be started");
+        Self { shared, bell, _device: device.clone() }
     }
 
     fn change<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
         let result = change(&mut self.shared.lock());
-        self.worker.unpark();
+        self.bell.ring();
         result
     }
 
@@ -212,8 +213,8 @@ impl MediaElement {
 
     /// Plays what is appended to a media source. The source opens before this returns.
     pub fn set_source(&self, source: &MediaSource) {
-        let worker = self.worker.clone();
-        source.attach(move || worker.unpark());
+        let bell = self.bell.clone();
+        source.attach(move || bell.ring());
         self.load(Load::Source(source.clone()));
     }
 
@@ -351,6 +352,7 @@ impl Drop for MediaElement {
 
 struct Worker {
     shared: Arc<Shared>,
+    bell: Bell,
     on_event: Box<dyn Fn(MediaEvent) + Send>,
     input: Option<Input>,
     decoder: Decoder,
@@ -404,9 +406,10 @@ impl Track {
 }
 
 impl Worker {
-    fn new(shared: Arc<Shared>, on_event: Box<dyn Fn(MediaEvent) + Send>) -> Self {
+    fn new(shared: Arc<Shared>, bell: Bell, on_event: Box<dyn Fn(MediaEvent) + Send>) -> Self {
         Self {
             shared,
+            bell,
             on_event,
             input: None,
             decoder: Decoder::new(),
@@ -451,10 +454,7 @@ impl Worker {
                 self.fail(error);
             }
             self.report(paused);
-            match self.playing {
-                true => thread::park_timeout(self.until_end().min(TICK)),
-                false => thread::park(),
-            }
+            self.bell.wait(self.playing.then(|| self.until_end().min(TICK)));
         }
     }
 

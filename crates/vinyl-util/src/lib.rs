@@ -1,10 +1,12 @@
 //! What vinyl's packages share: time, ranges and addresses.
 
+mod bell;
 mod byte_range;
 mod ranges;
 mod time;
 pub mod uri;
 
+pub use bell::Bell;
 pub use byte_range::ByteRange;
 pub use ranges::Ranges;
 pub use time::Ticks;

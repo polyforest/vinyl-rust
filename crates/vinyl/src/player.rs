@@ -4,11 +4,12 @@ use std::{
         atomic::{AtomicBool, Ordering::Relaxed},
         mpsc,
     },
-    thread::{self, Thread},
+    thread,
     time::Duration,
 };
 
 use vinyl_media::{Device, MediaElement};
+use vinyl_util::Bell;
 
 use crate::{
     engine::Engine,
@@ -54,7 +55,8 @@ pub struct Player {
     engine: Arc<Mutex<Engine>>,
     element: Arc<MediaElement>,
     events: Mutex<mpsc::Receiver<PlayerEvent>>,
-    driver: Thread,
+    /// Tells the thread that looks after playback that something changed.
+    bell: Bell,
     closed: Arc<AtomicBool>,
 }
 
@@ -76,7 +78,9 @@ impl Player {
         let (engine_sender, engine_receiver) = mpsc::channel::<Weak<Mutex<Engine>>>();
         let closed = Arc::new(AtomicBool::new(false));
         let stop = closed.clone();
-        let driver = thread::Builder::new()
+        let bell = Bell::default();
+        let own = bell.clone();
+        thread::Builder::new()
             .name("vinyl".into())
             .spawn(move || {
                 let Ok(engine) = engine_receiver.recv() else { return };
@@ -84,33 +88,27 @@ impl Player {
                     let Some(engine) = engine.upgrade() else { return };
                     let ticking = lock(&engine).step();
                     drop(engine);
-                    if ticking {
-                        thread::park_timeout(TICK);
-                    } else {
-                        thread::park();
-                    }
+                    own.wait(ticking.then_some(TICK));
                 }
             })
-            .expect("a thread can be started")
-            .thread()
-            .clone();
+            .expect("a thread can be started");
         let (media_sender, media) = mpsc::channel();
-        let waking = driver.clone();
+        let waking = bell.clone();
         let element = Arc::new(MediaElement::new(device, move |event| {
             let _ = media_sender.send(event);
-            waking.unpark();
+            waking.ring();
         }));
         let (sender, events) = mpsc::channel();
         let fetcher = Fetcher::new(Arc::new(fetch));
-        let engine = Engine::new(options, element.clone(), fetcher, driver.clone(), media, sender);
+        let engine = Engine::new(options, element.clone(), fetcher, bell.clone(), media, sender);
         let engine = Arc::new(Mutex::new(engine));
         let _ = engine_sender.send(Arc::downgrade(&engine));
-        Self { engine, element, events: Mutex::new(events), driver, closed }
+        Self { engine, element, events: Mutex::new(events), bell, closed }
     }
 
     fn change<T>(&self, change: impl FnOnce(&mut Engine) -> T) -> T {
         let result = change(&mut lock(&self.engine));
-        self.driver.unpark();
+        self.bell.ring();
         result
     }
 
@@ -284,6 +282,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Drop for Player {
     fn drop(&mut self) {
         self.closed.store(true, Relaxed);
-        self.driver.unpark();
+        self.bell.ring();
     }
 }
