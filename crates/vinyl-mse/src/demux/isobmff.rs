@@ -258,6 +258,45 @@ fn elementary_stream(esds: &[u8]) -> Result<(AudioCodecId, Vec<u8>), DemuxError>
     }
 }
 
+/// Which parts of a file its segments are, from a `sidx` box.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SegmentIndex {
+    pub timescale: u32,
+    /// When the first segment starts.
+    pub start: i64,
+    /// How many bytes after the index the first segment is.
+    pub first_offset: u64,
+    /// The size in bytes and the duration of each segment.
+    pub references: Vec<(u32, u32)>,
+}
+
+/// Reads the `sidx` box among some boxes.
+pub fn segment_index(bytes: &[u8]) -> Result<SegmentIndex, DemuxError> {
+    let sidx = child(bytes, &[b"sidx"]).ok_or(DemuxError::Malformed("there is no segment index"))?;
+    let (version, _, mut reader) = full(sidx)?;
+    reader.u32()?;
+    let timescale = reader.u32()?;
+    if timescale == 0 {
+        return Err(DemuxError::Malformed("a timescale of 0"));
+    }
+    let start = reader.sized(version == 1)? as i64;
+    let first_offset = reader.sized(version == 1)?;
+    reader.u16()?;
+    let count = reader.u16()?;
+    let references = (0..count)
+        .map(|_| {
+            let size = reader.u32()?;
+            let duration = reader.u32()?;
+            reader.u32()?;
+            if size >> 31 == 1 {
+                return Err(DemuxError::Unsupported("an index of indexes".into()));
+            }
+            Ok((size, duration))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(SegmentIndex { timescale, start, first_offset, references })
+}
+
 /// Where a fragment's samples are in the bytes that follow it.
 struct Sample {
     offset: u64,

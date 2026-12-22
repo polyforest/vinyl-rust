@@ -7,7 +7,7 @@ mod reader;
 
 use std::fmt;
 
-pub use isobmff::{Edit, Movie, movie_edit};
+pub use isobmff::{Edit, SegmentIndex, movie_edit, segment_index};
 
 use crate::{frame::CodedFrame, mime::Container};
 

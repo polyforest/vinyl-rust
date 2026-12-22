@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 log.workspace = true
-ureq = { version = "3", optional = true }
+ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
 vinyl-hls-parser.workspace = true
 vinyl-media.workspace = true
 vinyl-mpd-parser.workspace = true
