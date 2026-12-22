@@ -1,0 +1,23 @@
+[package]
+name = "vinyl"
+description = "An adaptive streaming player for native Rust."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+log.workspace = true
+ureq = { version = "3", optional = true }
+vinyl-hls-parser.workspace = true
+vinyl-media.workspace = true
+vinyl-mpd-parser.workspace = true
+vinyl-mse.workspace = true
+vinyl-util.workspace = true
+
+[features]
+default = ["http"]
+# Playing from http and https addresses.
+http = ["dep:ureq"]
