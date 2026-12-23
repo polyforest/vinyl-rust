@@ -1,0 +1,3 @@
+# Where the released crates are.
+[registries.vinyl-rust]
+index = "sparse+https://polyforest.github.io/vinyl-rust/"

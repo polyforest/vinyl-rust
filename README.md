@@ -17,6 +17,23 @@ Based on Vinyl (Apache-2.0, see `LICENSE`).
 cargo run --release -p vinyl --example play -- track.mpd song.m4a
 ```
 
+## Using it
+
+Released crates are on the [releases page](https://github.com/polyforest/vinyl-rust/releases), and cargo gets
+them from there by itself. Say once in `.cargo/config.toml` where their index is:
+
+```toml
+[registries.vinyl-rust]
+index = "sparse+https://polyforest.github.io/vinyl-rust/"
+```
+
+and then in `Cargo.toml`:
+
+```toml
+[dependencies]
+vinyl = { version = "0.1", registry = "vinyl-rust" }
+```
+
 ## What plays
 
 - Containers: fragmented MP4, MPEG-TS and raw AAC in streams; MP4, MP3, FLAC and WAV as files.
@@ -76,3 +93,10 @@ cargo clippy --workspace --lib --target wasm32-unknown-unknown
 
 `cargo test --workspace` plays the tones in `fixtures/` on a device without an output and listens to
 what comes out. No sound card is needed.
+
+## Releasing
+
+Raise `version` in `Cargo.toml`, also where `[workspace.dependencies]` ask for these crates, and commit it with
+`Cargo.lock`. Once CI passes on `main`, push a tag with the version, such as `v0.2.0`. The
+[release workflow](.github/workflows/release.yml) tests and packs the crates, and adds them to the index on the
+`crates` branch.

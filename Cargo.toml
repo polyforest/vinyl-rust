@@ -8,14 +8,14 @@ edition = "2024"
 rust-version = "1.88"
 repository = "https://github.com/polyforest/vinyl-rust"
 license = "Apache-2.0"
-publish = false
+publish = ["vinyl-rust"]
 
 [workspace.dependencies]
-vinyl-hls-parser = { path = "crates/vinyl-hls-parser" }
-vinyl-media = { path = "crates/vinyl-media" }
-vinyl-mpd-parser = { path = "crates/vinyl-mpd-parser" }
-vinyl-mse = { path = "crates/vinyl-mse" }
-vinyl-util = { path = "crates/vinyl-util" }
+vinyl-hls-parser = { path = "crates/vinyl-hls-parser", version = "0.1.0", registry = "vinyl-rust" }
+vinyl-media = { path = "crates/vinyl-media", version = "0.1.0", registry = "vinyl-rust" }
+vinyl-mpd-parser = { path = "crates/vinyl-mpd-parser", version = "0.1.0", registry = "vinyl-rust" }
+vinyl-mse = { path = "crates/vinyl-mse", version = "0.1.0", registry = "vinyl-rust" }
+vinyl-util = { path = "crates/vinyl-util", version = "0.1.0", registry = "vinyl-rust" }
 log = "0.4"
 web-time = "1"
 symphonia = { version = "0.6.1", default-features = false, features = ["isomp4", "aac", "mp3", "flac", "pcm", "wav", "opt-simd"] }

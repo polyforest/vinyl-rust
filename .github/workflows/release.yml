@@ -1,0 +1,12 @@
+name: Release
+# A tag such as v0.2.0 releases the crates at that version.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  release:
+    permissions:
+      contents: write
+    uses: polyforest/webgpu-rust/.github/workflows/release.yml@main
