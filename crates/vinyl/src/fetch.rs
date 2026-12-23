@@ -21,11 +21,21 @@ pub struct Request {
     pub range: Option<ByteRange>,
 }
 
-/// Gets media from wherever it is. Called from several threads, and may take its time. In a browser
-/// it is called between frames, and a worker's may wait for a server.
+/// Gets media from wherever it is.
 pub trait Fetch: Send + Sync + 'static {
+    /// Called from several threads, and may take its time.
     fn fetch(&self, request: &Request) -> Result<Vec<u8>, FetchError>;
+    /// The same in a browser, where nothing else goes on while [`fetch`](Self::fetch) takes its time. Unless this is
+    /// there too, what that returns.
+    #[cfg(target_arch = "wasm32")]
+    fn fetch_later(&self, request: &Request) -> Later {
+        Box::pin(std::future::ready(self.fetch(request)))
+    }
 }
+
+/// What arrives later in a browser.
+#[cfg(target_arch = "wasm32")]
+pub type Later = std::pin::Pin<Box<dyn Future<Output = Result<Vec<u8>, FetchError>>>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FetchError {
@@ -65,14 +75,15 @@ impl Fetch for DefaultFetch {
             return read(&path, request.range)
                 .map_err(|error| FetchError::permanent(format!("{}: {error}", path.display())));
         }
-        #[cfg(target_arch = "wasm32")]
-        return browser(request);
         #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
         if request.uri.starts_with("http:") || request.uri.starts_with("https:") {
             return self.http(request);
         }
-        #[cfg(not(target_arch = "wasm32"))]
         Err(FetchError::permanent(format!("{} is not an address this player can open", request.uri)))
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn fetch_later(&self, request: &Request) -> Later {
+        Box::pin(browser::fetch(request.clone()))
     }
 }
 
@@ -86,28 +97,38 @@ fn read(path: &std::path::Path, range: Option<ByteRange>) -> std::io::Result<Vec
     Ok(bytes)
 }
 
-/// Asks the server and waits for it, which only a worker may.
 #[cfg(target_arch = "wasm32")]
-fn browser(request: &Request) -> Result<Vec<u8>, FetchError> {
-    use wasm_bindgen::JsValue;
-    use web_sys::{XmlHttpRequest, XmlHttpRequestResponseType};
+mod browser {
+    use super::{FetchError, Request, asked_for, temporary};
+    use wasm_bindgen::prelude::*;
+    use wasm_bindgen_futures::JsFuture;
+    use web_sys::{Headers, RequestInit, Response};
 
-    let ask = || -> Result<_, JsValue> {
-        let own = XmlHttpRequest::new()?;
-        own.open_with_async("GET", &request.uri, false)?;
-        own.set_response_type(XmlHttpRequestResponseType::Arraybuffer);
-        if let Some(range) = request.range {
-            own.set_request_header("Range", &format!("bytes={range}"))?;
-        }
-        own.send()?;
-        Ok((own.status()?, own.response()?))
-    };
-    let (status, body) = ask().map_err(|error| FetchError::temporary(format!("{}: {error:?}", request.uri)))?;
-    if !matches!(status, 200 | 206) {
-        let message = format!("{}: status {status}", request.uri);
-        return Err(FetchError { message, temporary: temporary(status) });
+    #[wasm_bindgen]
+    extern "C" {
+        /// A page's or a worker's own.
+        #[wasm_bindgen(js_name = fetch)]
+        fn ask(address: &str, how: &RequestInit) -> js_sys::Promise;
     }
-    Ok(asked_for(js_sys::Uint8Array::new(&body).to_vec(), request.range.filter(|_| status == 200)))
+
+    pub async fn fetch(request: Request) -> Result<Vec<u8>, FetchError> {
+        let failed = |error: JsValue| FetchError::temporary(format!("{}: {error:?}", request.uri));
+        let how = RequestInit::new();
+        if let Some(range) = request.range {
+            let headers = Headers::new().map_err(failed)?;
+            headers.set("Range", &format!("bytes={range}")).map_err(failed)?;
+            how.set_headers(&headers);
+        }
+        let answer = JsFuture::from(ask(&request.uri, &how)).await.map_err(failed)?;
+        let answer: Response = answer.unchecked_into();
+        let status = answer.status();
+        if !matches!(status, 200 | 206) {
+            let message = format!("{}: status {status}", request.uri);
+            return Err(FetchError { message, temporary: temporary(status) });
+        }
+        let body = JsFuture::from(answer.array_buffer().map_err(failed)?).await.map_err(failed)?;
+        Ok(asked_for(js_sys::Uint8Array::new(&body).to_vec(), request.range.filter(|_| status == 200)))
+    }
 }
 
 /// Whether to ask a server again that says so.
@@ -168,6 +189,9 @@ struct Queue {
 struct Jobs {
     waiting: VecDeque<Job>,
     closed: bool,
+    /// How many are done at the moment.
+    #[cfg(target_arch = "wasm32")]
+    busy: usize,
 }
 
 struct Job {
@@ -190,7 +214,7 @@ impl Drop for Pending {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+/// How many are done at the same time.
 const WORKERS: usize = 4;
 /// "One max retry is sufficient to get the most out of retries", as Vinyl has it.
 const RETRY_AFTER: Duration = Duration::from_secs(1);
@@ -223,14 +247,15 @@ impl Fetcher {
         } else {
             jobs.waiting.push_back(job);
         }
-        drop(jobs);
-        #[cfg(not(target_arch = "wasm32"))]
-        self.shared.added.notify_one();
         #[cfg(target_arch = "wasm32")]
-        {
+        if jobs.busy < WORKERS {
+            jobs.busy += 1;
             let shared = self.shared.clone();
             wasm_bindgen_futures::spawn_local(async move { shared.work().await });
         }
+        drop(jobs);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.shared.added.notify_one();
         Pending(cancelled)
     }
 }
@@ -248,14 +273,8 @@ impl Queue {
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Gets what a job asks for, unless that was cancelled. A failure that may pass is worth another
-    /// try.
-    fn try_once(&self, job: &Job, last: bool) -> Option<Fetched> {
-        if job.cancelled.load(Relaxed) {
-            return None;
-        }
-        let start = Instant::now();
-        let result = self.fetch.fetch(&job.request);
+    /// What a job is told of its request. A failure that may pass is worth another try.
+    fn answer(start: Instant, result: Result<Vec<u8>, FetchError>, last: bool) -> Option<Fetched> {
         if !last && result.as_ref().is_err_and(|error| error.temporary) {
             return None;
         }
@@ -263,23 +282,36 @@ impl Queue {
         Some(Fetched { result, transfer: Transfer { start, end: Instant::now(), bytes } })
     }
 
-    /// Does the most urgent of the jobs.
+    /// Does one job after the other, until there are none.
     #[cfg(target_arch = "wasm32")]
     async fn work(&self) {
-        // Frames go on between two of them.
-        gloo_timers::future::TimeoutFuture::new(0).await;
-        let job = {
-            let mut jobs = self.lock();
-            if jobs.closed { None } else { jobs.waiting.pop_front() }
-        };
-        let Some(job) = job else { return };
-        let mut done = self.try_once(&job, false);
-        if done.is_none() {
-            gloo_timers::future::TimeoutFuture::new(RETRY_AFTER.as_millis() as u32).await;
-            done = self.try_once(&job, true);
-        }
-        if let Some(own) = done {
-            (job.done)(own);
+        use gloo_timers::future::TimeoutFuture;
+        loop {
+            // What is asked for together is done by its urgency.
+            TimeoutFuture::new(0).await;
+            let job = {
+                let mut jobs = self.lock();
+                let next = if jobs.closed { None } else { jobs.waiting.pop_front() };
+                let Some(job) = next else {
+                    jobs.busy -= 1;
+                    return;
+                };
+                job
+            };
+            for last in [false, true] {
+                if last && !job.cancelled.load(Relaxed) {
+                    TimeoutFuture::new(RETRY_AFTER.as_millis() as u32).await;
+                }
+                if job.cancelled.load(Relaxed) {
+                    break;
+                }
+                let start = Instant::now();
+                let result = self.fetch.fetch_later(&job.request).await;
+                if let Some(own) = Self::answer(start, result, last) {
+                    (job.done)(own);
+                    break;
+                }
+            }
         }
     }
 
@@ -298,13 +330,18 @@ impl Queue {
                     jobs = self.added.wait(jobs).unwrap_or_else(PoisonError::into_inner);
                 }
             };
-            let mut done = self.try_once(&job, false);
-            if done.is_none() && !job.cancelled.load(Relaxed) {
-                thread::sleep(RETRY_AFTER);
-                done = self.try_once(&job, true);
-            }
-            if let Some(own) = done {
-                (job.done)(own);
+            for last in [false, true] {
+                if last && !job.cancelled.load(Relaxed) {
+                    thread::sleep(RETRY_AFTER);
+                }
+                if job.cancelled.load(Relaxed) {
+                    break;
+                }
+                let start = Instant::now();
+                if let Some(own) = Self::answer(start, self.fetch.fetch(&job.request), last) {
+                    (job.done)(own);
+                    break;
+                }
             }
         }
     }
