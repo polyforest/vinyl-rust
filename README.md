@@ -11,10 +11,10 @@ Based on Vinyl (Apache-2.0, see `LICENSE`).
 | `vinyl-mse`        | Media Source Extensions: `MediaSource`, `SourceBuffer`, demuxing, decoding |
 | `vinyl-mpd-parser` | DASH manifests                                                             |
 | `vinyl-hls-parser` | HLS playlists                                                              |
-| `vinyl-util`       | Exact media time, ranges, addresses, the bell that wakes a loop            |
+| `vinyl-util`       | Exact media time, ranges, addresses, the bell that wakes a loop, logging   |
 
 ```sh
-cargo run --release --example play -- track.mpd song.m4a
+cargo run --release -p vinyl --example play -- track.mpd song.m4a
 ```
 
 ## What plays
@@ -31,6 +31,35 @@ cargo run --release --example play -- track.mpd song.m4a
 - `playback_rate` changes the pitch as well.
 - Media can come from anywhere through the `Fetch` trait. The `http` feature, on by default, adds
   web addresses.
+
+## Logging
+
+All crates log through the [`log`](https://docs.rs/log) crate, so any logger will do. `vinyl-util`
+has Vinyl's own, with loggers that have levels of their own, handlers and a rolling history:
+
+```rust
+use vinyl_util::logging::{Console, Entry, History, LevelFilter, Levels, Logger};
+
+let logger = Logger::new("warn,vinyl*=info,vinyl::engine=trace".parse::<Levels>()?);
+logger.add(Console::new());
+let history = History::new(400, 256 * 1024);
+logger.add(history.clone());
+logger.add(|entry: &Entry| send(entry.time, &entry.text));
+logger.install()?;
+
+logger.named("vinyl::engine").set_level(LevelFilter::Debug);
+for entry in history.entries() { /* what led to it */ }
+```
+
+- The target of a record, which is the path of its module by default, names its logger. `vinyl` is
+  also for `vinyl::engine`, but not for `vinyl_media`; `vinyl*` is for both. (In `env_logger` every
+  name works as if it ended with `*`.) The longest name counts.
+- `RUST_LOG` isn't read by itself: parse it, or whatever else has the levels.
+- What a handler logs goes to the other handlers. A handler has a level of its own if `add(…)` is
+  followed by `.set_level(…)`.
+- Without `install`, a logger can be used by itself: `logger.named("vinyl").info("ready")`.
+
+`cargo run --example logging` shows it, and `cargo bench --bench logging` measures what it costs.
 
 ## Browsers
 
