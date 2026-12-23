@@ -4,15 +4,22 @@ use std::path::{Path, PathBuf};
 
 use url::Url;
 
-/// The address of a file. Relative paths count from the working directory.
+/// The address of a file. Relative paths count from the working directory. In a browser no file has
+/// one.
 pub fn from_path(path: &Path) -> Option<String> {
-    let path = std::path::absolute(path).ok()?;
-    Url::from_file_path(path).ok().map(String::from)
+    #[cfg(not(target_arch = "wasm32"))]
+    return Url::from_file_path(std::path::absolute(path).ok()?).ok().map(String::from);
+    #[cfg(target_arch = "wasm32")]
+    return path.to_str().and(None);
 }
 
 /// The file that a `file:` address names.
 pub fn to_path(uri: &str) -> Option<PathBuf> {
-    Url::parse(uri).ok().filter(|url| url.scheme() == "file")?.to_file_path().ok()
+    let own = Url::parse(uri).ok().filter(|url| url.scheme() == "file")?;
+    #[cfg(not(target_arch = "wasm32"))]
+    return own.to_file_path().ok();
+    #[cfg(target_arch = "wasm32")]
+    return Some(own).and(None);
 }
 
 /// `reference` as seen from the document at `base`.

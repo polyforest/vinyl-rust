@@ -11,7 +11,7 @@ Based on Vinyl (Apache-2.0, see `LICENSE`).
 | `vinyl-mse`        | Media Source Extensions: `MediaSource`, `SourceBuffer`, demuxing, decoding |
 | `vinyl-mpd-parser` | DASH manifests                                                             |
 | `vinyl-hls-parser` | HLS playlists                                                              |
-| `vinyl-util`       | Exact media time, ranges, addresses                                        |
+| `vinyl-util`       | Exact media time, ranges, addresses, the bell that wakes a loop            |
 
 ```sh
 cargo run --release --example play -- track.mpd song.m4a
@@ -31,6 +31,17 @@ cargo run --release --example play -- track.mpd song.m4a
 - `playback_rate` changes the pitch as well.
 - Media can come from anywhere through the `Fetch` trait. The `http` feature, on by default, adds
   web addresses.
+
+## Browsers
+
+Everything builds for `wasm32-unknown-unknown` too. Loops that have a thread natively are tasks
+there, so nothing waits for anything but the server, which only a worker may do. There is no output
+device: make a `Device::offline()` and play what its `render` makes, from an audio worklet for
+example.
+
+```sh
+cargo clippy --workspace --lib --target wasm32-unknown-unknown
+```
 
 ## Tests
 

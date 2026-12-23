@@ -6,7 +6,7 @@ mod ranges;
 mod time;
 pub mod uri;
 
-pub use bell::Bell;
+pub use bell::{Bell, Then};
 pub use byte_range::ByteRange;
 pub use ranges::Ranges;
 pub use time::Ticks;

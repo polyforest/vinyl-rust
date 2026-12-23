@@ -5,14 +5,13 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering::Relaxed},
     },
-    thread,
-    time::{Duration, Instant},
 };
 
 use rtrb::{Producer, RingBuffer};
 use symphonia::core::io;
 use vinyl_mse::{Cursor, Decoder, MediaSource, Next, Pcm};
-use vinyl_util::{Bell, Ranges, Ticks};
+use vinyl_util::{Bell, Ranges, Then, Ticks};
+use web_time::{Duration, Instant};
 
 use crate::{
     device::{Device, Frame},
@@ -183,11 +182,11 @@ impl MediaElement {
         let shared = Arc::new(Shared { state: Mutex::default(), controls });
         let working = shared.clone();
         let bell = Bell::default();
-        let own = bell.clone();
-        thread::Builder::new()
-            .name("media element".into())
-            .spawn(move || Worker::new(working, own, Box::new(on_event)).run())
-            .expect("a thread can be started");
+        let begin = move || {
+            let mut own = Worker::new(working, Box::new(on_event));
+            move || own.step()
+        };
+        bell.attend("media element", begin).expect("a thread can be started");
         Self { shared, bell, _device: device.clone() }
     }
 
@@ -352,7 +351,6 @@ impl Drop for MediaElement {
 
 struct Worker {
     shared: Arc<Shared>,
-    bell: Bell,
     on_event: Box<dyn Fn(MediaEvent) + Send>,
     input: Option<Input>,
     decoder: Decoder,
@@ -406,10 +404,9 @@ impl Track {
 }
 
 impl Worker {
-    fn new(shared: Arc<Shared>, bell: Bell, on_event: Box<dyn Fn(MediaEvent) + Send>) -> Self {
+    fn new(shared: Arc<Shared>, on_event: Box<dyn Fn(MediaEvent) + Send>) -> Self {
         Self {
             shared,
-            bell,
             on_event,
             input: None,
             decoder: Decoder::new(),
@@ -427,35 +424,33 @@ impl Worker {
         (self.on_event)(event);
     }
 
-    fn run(mut self) {
-        loop {
-            let (load, seek, paused, closed) = {
-                let mut state = self.shared.lock();
-                let load = state.load.take();
-                let seek = state.seek.take();
-                state.seeking |= seek.is_some();
-                (load, seek, state.paused, state.closed)
-            };
-            if closed {
-                return;
-            }
-            if let Some(load) = load {
-                self.open(load);
-            }
-            if let Some(time) = seek {
-                self.emit(MediaEvent::Seeking);
-                self.jump(time);
-            }
-            if paused != self.was_paused {
-                self.was_paused = paused;
-                self.emit(if paused { MediaEvent::Pause } else { MediaEvent::Play });
-            }
-            if let Err(error) = self.fill() {
-                self.fail(error);
-            }
-            self.report(paused);
-            self.bell.wait(self.playing.then(|| self.until_end().min(TICK)));
+    fn step(&mut self) -> Then {
+        let (load, seek, paused, closed) = {
+            let mut state = self.shared.lock();
+            let load = state.load.take();
+            let seek = state.seek.take();
+            state.seeking |= seek.is_some();
+            (load, seek, state.paused, state.closed)
+        };
+        if closed {
+            return Then::Stop;
         }
+        if let Some(load) = load {
+            self.open(load);
+        }
+        if let Some(time) = seek {
+            self.emit(MediaEvent::Seeking);
+            self.jump(time);
+        }
+        if paused != self.was_paused {
+            self.was_paused = paused;
+            self.emit(if paused { MediaEvent::Pause } else { MediaEvent::Play });
+        }
+        if let Err(error) = self.fill() {
+            self.fail(error);
+        }
+        self.report(paused);
+        if self.playing { Then::Within(self.until_end().min(TICK)) } else { Then::Ring }
     }
 
     /// When the last sound has left, for the end to be noticed on time.

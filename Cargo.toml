@@ -17,6 +17,7 @@ vinyl-mpd-parser = { path = "crates/vinyl-mpd-parser" }
 vinyl-mse = { path = "crates/vinyl-mse" }
 vinyl-util = { path = "crates/vinyl-util" }
 log = "0.4"
+web-time = "1"
 symphonia = { version = "0.6.1", default-features = false, features = ["isomp4", "aac", "mp3", "flac", "pcm", "wav", "opt-simd"] }
 
 # Decoding is far too slow unoptimized; dependencies are built once.

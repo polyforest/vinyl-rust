@@ -10,14 +10,24 @@ publish.workspace = true
 
 [dependencies]
 log.workspace = true
-ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
 vinyl-hls-parser.workspace = true
 vinyl-media.workspace = true
 vinyl-mpd-parser.workspace = true
 vinyl-mse.workspace = true
 vinyl-util.workspace = true
+web-time.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-timers = { version = "0.3", features = ["futures"] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["XmlHttpRequest", "XmlHttpRequestResponseType"] }
 
 [features]
 default = ["http"]
-# Playing from http and https addresses.
+# Playing from http and https addresses, which a browser always can.
 http = ["dep:ureq"]

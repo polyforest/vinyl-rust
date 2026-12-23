@@ -1,15 +1,14 @@
 use std::{
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError, Weak,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering::Relaxed},
         mpsc,
     },
-    thread,
     time::Duration,
 };
 
 use vinyl_media::{Device, MediaElement};
-use vinyl_util::Bell;
+use vinyl_util::{Bell, Then};
 
 use crate::{
     engine::Engine,
@@ -75,23 +74,9 @@ impl Player {
     ///
     /// If the system cannot start a thread.
     pub fn with(device: &Device, options: Options, fetch: impl Fetch) -> Self {
-        let (engine_sender, engine_receiver) = mpsc::channel::<Weak<Mutex<Engine>>>();
         let closed = Arc::new(AtomicBool::new(false));
         let stop = closed.clone();
         let bell = Bell::default();
-        let own = bell.clone();
-        thread::Builder::new()
-            .name("vinyl".into())
-            .spawn(move || {
-                let Ok(engine) = engine_receiver.recv() else { return };
-                while !stop.load(Relaxed) {
-                    let Some(engine) = engine.upgrade() else { return };
-                    let ticking = lock(&engine).step();
-                    drop(engine);
-                    own.wait(ticking.then_some(TICK));
-                }
-            })
-            .expect("a thread can be started");
         let (media_sender, media) = mpsc::channel();
         let waking = bell.clone();
         let element = Arc::new(MediaElement::new(device, move |event| {
@@ -102,7 +87,14 @@ impl Player {
         let fetcher = Fetcher::new(Arc::new(fetch));
         let engine = Engine::new(options, element.clone(), fetcher, bell.clone(), media, sender);
         let engine = Arc::new(Mutex::new(engine));
-        let _ = engine_sender.send(Arc::downgrade(&engine));
+        let own = Arc::downgrade(&engine);
+        let begin = move || {
+            move || {
+                let Some(engine) = own.upgrade().filter(|_| !stop.load(Relaxed)) else { return Then::Stop };
+                if lock(&engine).step() { Then::Within(TICK) } else { Then::Ring }
+            }
+        };
+        bell.attend("vinyl", begin).expect("a thread can be started");
         Self { engine, element, events: Mutex::new(events), bell, closed }
     }
 
