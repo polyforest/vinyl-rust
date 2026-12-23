@@ -1,7 +1,8 @@
-//! What vinyl's packages share: time, ranges and addresses.
+//! What vinyl's packages share: time, ranges, addresses and logging.
 
 mod bell;
 mod byte_range;
+pub mod logging;
 mod ranges;
 mod time;
 pub mod uri;
