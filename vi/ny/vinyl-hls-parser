@@ -1,0 +1,1 @@
+{"name":"vinyl-hls-parser","vers":"0.1.0","deps":[{"name":"vinyl-util","req":"^0.1.0","features":[],"optional":false,"default_features":true,"target":null,"kind":"normal","registry":null,"package":null}],"cksum":"10c0be789964a2c0411bca0d8cf07c05b365d9ef0f0990c27992f6413a6723ae","features":{},"features2":{},"yanked":false,"links":null,"rust_version":"1.88","v":2}
