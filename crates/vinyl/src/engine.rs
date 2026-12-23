@@ -371,25 +371,32 @@ impl Engine {
             }
             let begin = track.options.start_time;
             let mut keep = vec![(begin, begin + prefetch.inactive)];
-            let (mut time, mut until) = keep[0];
+            let mut wanted = keep.clone();
             if active {
-                time = self.element.wanted_time();
-                until = time + prefetch.active;
+                let time = self.element.wanted_time();
+                wanted = vec![(time, time + prefetch.active)];
+                let duration = track.timeline.as_ref().and_then(|timeline| timeline.duration);
+                // It goes on from the start without a gap only if that is there by then.
+                if self.element.looping() && duration.is_some_and(|end| end < time + prefetch.active) {
+                    wanted.push((0.0, prefetch.inactive));
+                }
                 let played = self.element.current_time();
                 keep.push((played - prefetch.retain, played + prefetch.active));
-                keep.push((time, until));
+                keep.extend(&wanted);
             }
             track.sweep(&keep);
-            while time < until {
-                match track.need(time, Wish { active, urgent: false }, &self.options, &self.network, start) {
-                    Need::Ready(_) => {
-                        let fetched = track.fetched(time);
-                        if fetched <= 0.0 {
-                            break;
+            for (mut time, until) in wanted {
+                while time < until {
+                    match track.need(time, Wish { active, urgent: false }, &self.options, &self.network, start) {
+                        Need::Ready(_) => {
+                            let fetched = track.fetched(time);
+                            if fetched <= 0.0 {
+                                break;
+                            }
+                            time += fetched;
                         }
-                        time += fetched;
+                        _ => break,
                     }
-                    _ => break,
                 }
             }
         }

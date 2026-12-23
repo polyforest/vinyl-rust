@@ -586,7 +586,12 @@ impl Worker {
             if let Some(input) = &self.input {
                 state.duration = input.duration();
                 state.buffered = input.buffered();
-                state.wanted = input.position().map_or(state.wanted, Ticks::seconds);
+                let wanted = input.position().map_or(state.wanted, Ticks::seconds);
+                // It loops: whoever has the data is to know at once, as there is little time.
+                if wanted < state.wanted {
+                    events.push(MediaEvent::TimeUpdate);
+                }
+                state.wanted = wanted;
             }
             let ready = self.track.as_ref().is_some_and(|track| {
                 track.finished || track.ahead() >= if self.playing { 1e-3 } else { START_SECONDS }
