@@ -428,7 +428,8 @@ impl Worker {
         let (load, seek, paused, closed) = {
             let mut state = self.shared.lock();
             let load = state.load.take();
-            let seek = state.seek.take();
+            // It stays until its time is the one that plays, for whoever asks for that meanwhile.
+            let seek = state.seek;
             state.seeking |= seek.is_some();
             (load, seek, state.paused, state.closed)
         };
@@ -511,6 +512,9 @@ impl Worker {
             self.fail(MediaError(error.to_string()));
         }
         let mut state = self.shared.lock();
+        if state.seek == Some(time) {
+            state.seek = None;
+        }
         state.ended = false;
         state.can_play = false;
         state.wanted = time.seconds();
